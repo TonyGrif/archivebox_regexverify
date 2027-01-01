@@ -9,6 +9,7 @@ import sys
 from contextlib import ExitStack
 
 import click
+from fake_useragent import UserAgent
 from loguru import logger
 
 from archivebox_regexverify.browser import Browser, BrowserError, Page, open_browser
@@ -86,7 +87,6 @@ from archivebox_regexverify.urls import iri_to_uri, validate_url
     help="Scroll down each page to load more links, like ArchiveBox. Adds up to "
     "20 seconds per page.",
 )
-@click.option("--user-agent", help="User agent to send. [default: the browser's own]")
 @click.option(
     "--browser-path",
     type=click.Path(exists=True, dir_okay=False),
@@ -116,7 +116,6 @@ def main(
     delay: float,
     timeout: float,
     scroll: bool,
-    user_agent: str | None,
     browser_path: str | None,
     verbose: bool,
     quiet: bool,
@@ -147,6 +146,8 @@ def main(
         len(filters.deny),
     )
 
+    ua = UserAgent()
+
     interrupted = False
     results: list[Result] = []
     errors: dict[str, str] = {}
@@ -162,7 +163,7 @@ def main(
                     open_browser(
                         timeout=timeout,
                         path=browser_path,
-                        user_agent=user_agent,
+                        user_agent=ua.random,
                         scroll=scroll,
                     )
                 )
