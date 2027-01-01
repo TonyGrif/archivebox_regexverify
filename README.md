@@ -1,7 +1,7 @@
-# archivebox-regexverify
+# ArchiveBox Regex Verify
 
 Preview which pages [ArchiveBox](https://github.com/ArchiveBox/ArchiveBox) would
-archive from a starting URL, a depth and your URL filters, without archiving
+archive from a starting URL, a depth, and your URL filters, without archiving
 anything.
 
 The filter rules follow ArchiveBox **v0.9.77**. Older versions, such as v0.7,
@@ -27,11 +27,10 @@ uv run abrv 'https://example.com/docs/' -d 2 --allow '^https://example\.com/docs
 uv run abrv 'https://example.com/' -d 1 > pages.txt
 ```
 
-Always quote URLs and patterns: `?`, `*`, `&`, `(` and `|` mean something to the
-shell.
+Always quote URLs and patterns!
 
-Progress is logged to stderr while the crawl runs, and the pages that would be
-archived are listed on stdout at the end. They are grouped by depth in a terminal,
+Progress is logged to standard error while the crawl runs, and the pages that would be
+archived are listed on standard output at the end. They are grouped by depth in a terminal,
 and one per line when piped. Ctrl+C stops the crawl and lists what was found so far.
 
 Run `uv run abrv --help` for all options. The main ones:
@@ -40,7 +39,7 @@ Run `uv run abrv --help` for all options. The main ones:
 |---|---|
 | `-d`, `--depth` | Links to follow, 0 to 4. The default, 0, checks only the starting URL |
 | `--allow`, `--deny` | Filter patterns. Repeat them to add more |
-| `--no-default-deny` | Don't apply ArchiveBox's default denylist |
+| `--no-default-deny` | Don't apply ArchiveBox's default deny list |
 | `--max-urls` | Stop after this many pages, like `CRAWL_MAX_URLS` |
 | `--max-fetches` | Load at most this many pages (default 100) |
 | `--scroll` | Scroll each page to load more links. Adds up to 20 seconds per page |
@@ -52,7 +51,7 @@ The exit code is 0 on success, 1 if the starting page or the browser could not
 be loaded, 2 for invalid input, and 130 if interrupted. The log says so if the
 result is incomplete.
 
-## How ArchiveBox matches URLs
+## How ArchiveBox Matches URLs
 
 - **Regexes are case-sensitive and match anywhere in the URL.** Use `^` and `$` to
   anchor them, and `(?i)` to ignore case.
@@ -107,7 +106,7 @@ Some results look odd but follow ArchiveBox's code:
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run pytest
+uv run pytest --cov
 ```
 
 Tests that need Chromium are skipped if it isn't installed.
@@ -121,3 +120,9 @@ the MIT License. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## AI Disclosure
+
+Most of this project's code, tests, and documentation were written with
+[Claude Code](https://claude.com/claude-code), using Opus 5.6, under
+the direction of the project's author.
