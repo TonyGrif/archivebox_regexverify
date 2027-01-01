@@ -1,13 +1,16 @@
 [project]
 name = "archivebox-regexverify"
 version = "0.1.0"
-description = "Add your description here"
+description = "Python CLI application for determining which pages will be archived by ArchiveBox based on a starting URL, depth limit, and regex string"
 readme = "README.md"
 authors = [
     { name = "TonyGrif", email = "TonyGriffin2000@gmail.com" }
 ]
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "click>=8.5.1",
+    "httpx2>=2.18.4",
+]
 
 [project.scripts]
 archivebox-regexverify = "archivebox_regexverify:main"
@@ -17,3 +20,43 @@ abrv = "archivebox_regexverify:main"
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+target-version = "py315"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "D"]
+# The formatter owns line length; long regexes and URLs cannot be wrapped.
+ignore = ["E501"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.ty.environment]
+python-version = "3.15"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "--cov"]
+
+[tool.coverage.run]
+branch = true
+source = ["archivebox_regexverify"]
+
+[tool.coverage.report]
+show_missing = true
