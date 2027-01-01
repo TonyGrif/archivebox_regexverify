@@ -250,7 +250,9 @@ def open_browser(
                 context, timeout=timeout, scroll=scroll, scroll_delay=scroll_delay
             )
         finally:
-            browser.close()
+            # After Ctrl+C the browser may already be gone.
+            with suppress(Error):
+                browser.close()
 
 
 def _check_response(response: Response) -> str:

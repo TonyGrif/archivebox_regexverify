@@ -20,15 +20,21 @@ may match URLs differently.
 # Every page within one link of the start
 uv run abrv 'https://example.com/' --depth 1
 
-# Only the docs, two links deep, showing what was excluded and why
-uv run abrv 'https://example.com/docs/' -d 2 --allow '^https://example\.com/docs/' --show-excluded
+# Only the docs, two links deep, logging why each link was excluded
+uv run abrv 'https://example.com/docs/' -d 2 --allow '^https://example\.com/docs/' -v
+
+# Save the list of pages to a file
+uv run abrv 'https://example.com/' -d 1 > pages.txt
 ```
 
 Always quote URLs and patterns: `?`, `*`, `&`, `(` and `|` mean something to the
 shell.
 
-Pages that would be archived are printed to stdout, one per line. Everything
-else goes to stderr. Run `uv run abrv --help` for all options. The main ones:
+Progress is logged to stderr while the crawl runs, and the pages that would be
+archived are listed on stdout at the end. They are grouped by depth in a terminal,
+and one per line when piped. Ctrl+C stops the crawl and lists what was found so far.
+
+Run `uv run abrv --help` for all options. The main ones:
 
 | Option | Meaning |
 |---|---|
@@ -38,12 +44,13 @@ else goes to stderr. Run `uv run abrv --help` for all options. The main ones:
 | `--max-urls` | Stop after this many pages, like `CRAWL_MAX_URLS` |
 | `--max-fetches` | Load at most this many pages (default 100) |
 | `--scroll` | Scroll each page to load more links. Adds up to 20 seconds per page |
-| `--show-excluded` | List excluded URLs with the reason |
+| `-v`, `--verbose` | Log every link, with the reason if it was excluded |
+| `-q`, `--quiet` | Log only warnings and errors |
 | `--json` | Print one JSON document, including excluded URLs |
 
 The exit code is 0 on success, 1 if the starting page or the browser could not
-be loaded, and 2 for invalid input. The summary says so if the result is
-incomplete.
+be loaded, 2 for invalid input, and 130 if interrupted. The log says so if the
+result is incomplete.
 
 ## How ArchiveBox matches URLs
 

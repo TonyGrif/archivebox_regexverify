@@ -2,7 +2,7 @@ import pytest
 from fakes import FakeSite
 
 from archivebox_regexverify import crawler as crawler_module
-from archivebox_regexverify.crawler import Crawler, LoadFailure, Result
+from archivebox_regexverify.crawler import Crawler, LoadFailure, PageLoaded, Result
 from archivebox_regexverify.filters import UrlFilters
 
 ROOT = "https://example.com/"
@@ -72,6 +72,7 @@ def test_results_include_parent_and_reason() -> None:
 
     assert list(crawler.run(ROOT)) == [
         Result(ROOT, 0, None, True),
+        PageLoaded(ROOT, 0, "text/html", is_html=True, links=2, allowed=1, excluded=1),
         Result(f"{ROOT}a", 1, ROOT, True),
         Result(f"{ROOT}b", 1, ROOT, False, "matches deny pattern: /b$"),
     ]
@@ -93,13 +94,25 @@ def test_fragments_are_separate_pages_but_load_once() -> None:
     assert pages.loaded == [ROOT, f"{ROOT}#/route"]
 
 
+def test_waiting_counts_only_pages_that_will_be_loaded() -> None:
+    pages = FakeSite({ROOT: ["/a", "/a#part", "#top"], f"{ROOT}a": ["/last"]})
+    crawler = Crawler(pages.fetch, UrlFilters(), max_depth=2)
+
+    waiting = [
+        crawler.waiting for event in crawler.run(ROOT) if isinstance(event, PageLoaded)
+    ]
+
+    assert waiting == [1, 0]
+    assert len(pages.loaded) == 2
+
+
 def test_failed_page_is_reported_and_the_crawl_continues() -> None:
     pages = FakeSite({ROOT: ["/missing", "/b"], f"{ROOT}b": ["/b/1"]})
     crawler = Crawler(pages.fetch, UrlFilters(), max_depth=2)
 
     events = list(crawler.run(ROOT))
 
-    assert LoadFailure(f"{ROOT}missing", "HTTP 404") in events
+    assert LoadFailure(f"{ROOT}missing", 1, "HTTP 404") in events
     assert Result(f"{ROOT}b/1", 2, f"{ROOT}b", True) in events
     assert crawler.failed == 1
     assert not crawler.complete

@@ -4,19 +4,23 @@ Attributes:
     main: Run the command-line interface.
 """
 
-import json
+import logging
+import sys
 from contextlib import ExitStack
 
 import click
+from loguru import logger
 
 from archivebox_regexverify.browser import Browser, BrowserError, Page, open_browser
-from archivebox_regexverify.crawler import Crawler, LoadFailure, Result
+from archivebox_regexverify.crawler import Crawler, LoadFailure, PageLoaded, Result
 from archivebox_regexverify.filters import (
     DEFAULT_DENYLIST,
     InvalidPatternError,
     UrlFilters,
     pattern_warnings,
 )
+from archivebox_regexverify.log import configure_logging
+from archivebox_regexverify.output import format_by_depth, format_json, format_plain
 from archivebox_regexverify.urls import iri_to_uri, validate_url
 
 
@@ -89,8 +93,12 @@ from archivebox_regexverify.urls import iri_to_uri, validate_url
     help="Chromium or Chrome to use. [default: found on the PATH]",
 )
 @click.option(
-    "--show-excluded", is_flag=True, help="Also list excluded URLs, with the reason."
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Log every link, with the reason if it was excluded.",
 )
+@click.option("-q", "--quiet", is_flag=True, help="Log only warnings and errors.")
 @click.option(
     "--json",
     "as_json",
@@ -110,14 +118,20 @@ def main(
     scroll: bool,
     user_agent: str | None,
     browser_path: str | None,
-    show_excluded: bool,
+    verbose: bool,
+    quiet: bool,
     as_json: bool,
 ) -> None:
     """Preview which pages ArchiveBox would archive, starting from URL.
 
     Pages are loaded in headless Chromium to find their links. Nothing is
     archived. Quote URLs and patterns to protect them from the shell.
+
+    Progress is logged to stderr, and the pages are listed on stdout at the end.
     """
+    if verbose and quiet:
+        raise click.UsageError("--verbose and --quiet cannot be used together.")
+    configure_logging(verbose=verbose, quiet=quiet)
     try:
         url = validate_url(url)
         iri_to_uri(url)
@@ -125,6 +139,15 @@ def main(
         raise click.BadParameter(str(err), param_hint="URL") from err
     filters = _build_filters(allow, deny, use_default_deny=not no_default_deny)
 
+    logger.info(
+        "Starting at {} (depth {}, {} allow, {} deny)",
+        url,
+        depth,
+        len(filters.allow),
+        len(filters.deny),
+    )
+
+    interrupted = False
     results: list[Result] = []
     errors: dict[str, str] = {}
     with ExitStack() as stack:
@@ -134,6 +157,7 @@ def main(
             # Start the browser only once a page has to be loaded.
             nonlocal browser
             if browser is None:
+                logger.debug("Starting the browser")
                 browser = stack.enter_context(
                     open_browser(
                         timeout=timeout,
@@ -142,6 +166,7 @@ def main(
                         scroll=scroll,
                     )
                 )
+            logger.debug("Loading {}", page_url)
             return browser.fetch(page_url)
 
         crawler = Crawler(
@@ -154,79 +179,100 @@ def main(
         )
         try:
             for event in crawler.run(url):
-                if isinstance(event, LoadFailure):
+                _log_event(event, crawler)
+                if isinstance(event, Result):
+                    results.append(event)
+                    if event.parent is None and not event.allowed:
+                        logger.warning(
+                            "The starting URL is excluded, so ArchiveBox would "
+                            "archive nothing: {}",
+                            event.reason,
+                        )
+                elif isinstance(event, LoadFailure):
                     errors[event.url] = event.error
-                    click.echo(f"Could not load {event.url}: {event.error}", err=True)
-                    continue
-                results.append(event)
-                if not as_json:
-                    _print_result(event, show_excluded=show_excluded)
         except BrowserError as err:
-            raise click.ClickException(str(err)) from err
+            logger.error("{}", err)
+            raise click.exceptions.Exit(1) from err
+        except KeyboardInterrupt:
+            interrupted = True
+            # Ctrl+C also stops Playwright's driver, which asyncio would report.
+            logging.getLogger("asyncio").setLevel(logging.CRITICAL)
 
+    _log_summary(crawler, max_urls, max_fetches, interrupted=interrupted)
+    complete = crawler.complete and not interrupted
     if as_json:
-        _print_json(results, errors, complete=crawler.complete)
-    _print_summary(crawler, max_urls=max_urls, max_fetches=max_fetches)
+        click.echo(format_json(results, errors, complete=complete))
+    elif crawler.allowed and sys.stdout.isatty():
+        click.echo(f"\n{format_by_depth(results)}")
+    elif crawler.allowed:
+        click.echo(format_plain(results))
+
+    if interrupted:
+        raise click.exceptions.Exit(130)
     if url in errors:
         raise click.exceptions.Exit(1)
 
 
-def _print_result(result: Result, *, show_excluded: bool) -> None:
-    """Print an allowed URL to stdout, or an excluded one to stderr."""
-    if result.allowed:
-        click.echo(result.url)
-    elif show_excluded or result.parent is None:
-        click.echo(f"Excluded: {result.url} ({result.reason})", err=True)
-
-
-def _print_json(
-    results: list[Result], errors: dict[str, str], *, complete: bool
-) -> None:
-    """Print every result as one JSON document."""
-    urls = [
-        {
-            "url": result.url,
-            "depth": result.depth,
-            "parent": result.parent,
-            "status": "allowed" if result.allowed else "excluded",
-            "reason": result.reason or None,
-            "error": errors.get(result.url),
-        }
-        for result in results
-    ]
-    document = {"complete": complete, "urls": urls}
-    click.echo(json.dumps(document, indent=2, ensure_ascii=False))
-
-
-def _print_summary(crawler: Crawler, *, max_urls: int, max_fetches: int) -> None:
-    """Print the totals, and anything that makes the result incomplete."""
-    if not crawler.allowed:
-        click.echo(
-            "The starting URL is excluded, so ArchiveBox would archive nothing.",
-            err=True,
-        )
+def _log_event(event: Result | PageLoaded | LoadFailure, crawler: Crawler) -> None:
+    """Log one step of the crawl."""
+    if isinstance(event, Result):
+        if event.allowed:
+            logger.debug("  allowed   {}", event.url)
+        else:
+            logger.debug("  excluded  {} ({})", event.url, event.reason)
         return
-    click.echo(
-        f"ArchiveBox would archive {crawler.allowed} page(s). "
-        f"{crawler.excluded} excluded.",
-        err=True,
-    )
-    if crawler.reached_max_urls:
-        click.echo(
-            f"Stopped at --max-urls {max_urls}. ArchiveBox may pick different pages "
-            "once it reaches the limit.",
-            err=True,
+    progress = f"{crawler.loads} loaded, {crawler.waiting} waiting"
+    prefix = f"[{progress}] depth {event.depth}"
+    if isinstance(event, LoadFailure):
+        logger.warning("{}  {}  could not load: {}", prefix, event.url, event.error)
+    elif event.is_html:
+        logger.info(
+            "{}  {}  {}: {} new, {} excluded",
+            prefix,
+            event.url,
+            _count(event.links, "link"),
+            event.allowed,
+            event.excluded,
         )
+    else:
+        kind = event.content_type or "unknown type"
+        logger.info("{}  {}  not HTML ({}), no links", prefix, event.url, kind)
+
+
+def _log_summary(
+    crawler: Crawler, max_urls: int, max_fetches: int, *, interrupted: bool
+) -> None:
+    """Log the totals, and anything that makes the result incomplete."""
+    if interrupted:
+        logger.warning("Incomplete: interrupted before the crawl finished")
     if crawler.failed:
-        click.echo(
-            f"Incomplete: {crawler.failed} page(s) could not be loaded.", err=True
+        logger.warning(
+            "Incomplete: {} could not be loaded", _count(crawler.failed, "page")
         )
     if crawler.unchecked:
-        click.echo(
-            f"Incomplete: {crawler.unchecked} page(s) were not searched for links "
-            f"because of --max-fetches {max_fetches}.",
-            err=True,
+        logger.warning(
+            "Incomplete: {} not searched for links because of --max-fetches {}",
+            _count(crawler.unchecked, "page"),
+            max_fetches,
         )
+    if crawler.reached_max_urls:
+        logger.warning(
+            "Stopped at --max-urls {}. ArchiveBox may pick different pages once it "
+            "reaches the limit",
+            max_urls,
+        )
+    if crawler.allowed:
+        logger.success(
+            "ArchiveBox would archive {} ({} excluded, {} failed)",
+            _count(crawler.allowed, "page"),
+            crawler.excluded,
+            crawler.failed,
+        )
+
+
+def _count(number: int, noun: str) -> str:
+    """Format a number with its noun, such as ``1 page`` or ``2 pages``."""
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def _build_filters(
@@ -242,5 +288,5 @@ def _build_filters(
         raise click.UsageError(str(err)) from err
     for pattern in dict.fromkeys(filters.allow + filters.deny):
         for warning in pattern_warnings(pattern):
-            click.echo(f"Warning: {warning}", err=True)
+            logger.warning("{}", warning)
     return filters
