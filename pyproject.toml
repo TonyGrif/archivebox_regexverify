@@ -3,6 +3,8 @@ name = "archivebox-regexverify"
 version = "0.1.0"
 description = "Python CLI application for determining which pages will be archived by ArchiveBox based on a starting URL, depth limit, and regex string"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES"]
 authors = [
     { name = "TonyGrif", email = "TonyGriffin2000@gmail.com" }
 ]

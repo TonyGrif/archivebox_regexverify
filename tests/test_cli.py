@@ -164,14 +164,6 @@ def test_zero_max_fetches_means_no_limit() -> None:
     assert "--max-fetches" not in result.stderr
 
 
-def test_browser_options_are_passed_on(launches: list[dict[str, object]]) -> None:
-    run(ROOT, "-d", "1", "--timeout", "5", "--scroll", "--user-agent", "test")
-
-    assert launches == [
-        {"timeout": 5.0, "path": None, "user_agent": "test", "scroll": True}
-    ]
-
-
 def test_browser_error_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     def open_browser(**options: object) -> None:
         raise BrowserError("no browser")

@@ -83,9 +83,13 @@ Some results look odd but follow ArchiveBox's code:
 
 ## Limitations
 
-- **Sites that block automated browsers** can't be previewed, and `abrv` does not
-  try to get around the block. ArchiveBox hides one sign of automation that `abrv`
-  leaves visible, so it may reach some of these sites.
+- **Sites that block automated browsers** often can't be previewed. `abrv` sends a
+  random browser user agent on each run, but does nothing else to avoid blocks, and
+  challenges such as Cloudflare's usually still stop it. ArchiveBox sends its own
+  Chrome's user agent and hides one other sign of automation, so it may be blocked
+  on different sites.
+- **Results can vary between runs**, because some sites send different pages, and so
+  different links, to different browsers.
 - **Scrolling is off by default**, and `abrv` never clicks "load more" buttons.
   ArchiveBox does both. It also scrolls less on some social media feeds and
   articles than `--scroll` does.
@@ -113,3 +117,7 @@ Tests that need Chromium are skipped if it isn't installed.
 The filter rules and link discovery are adapted from ArchiveBox and
 [abx-plugins](https://github.com/ArchiveBox/abx-plugins) by Nick Sweeting, under
 the MIT License. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
