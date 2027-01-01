@@ -12,7 +12,7 @@ Attributes:
 import re
 from urllib.parse import quote, urlparse, urlsplit
 
-import httpx2
+import idna
 
 MAX_URL_LENGTH = 65535
 
@@ -99,6 +99,6 @@ def _split_netloc(netloc: str) -> tuple[str, str, str, str]:
 def _encode_host(host: str) -> str:
     """Encode a Unicode hostname as IDNA, raising ``ValueError`` if invalid."""
     try:
-        return httpx2.URL(f"https://{host}/").raw_host.decode("ascii")
-    except httpx2.InvalidURL as err:
+        return idna.encode(host, uts46=True).decode("ascii")
+    except idna.IDNAError as err:
         raise ValueError(f"Invalid hostname: {host}") from err

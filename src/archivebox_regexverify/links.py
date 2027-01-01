@@ -2,7 +2,7 @@
 
 ArchiveBox merges the links found by several plugins. This module reproduces
 the two that matter for ordinary pages, ``parse_dom_outlinks`` and
-``parse_html_urls``, without running JavaScript.
+``parse_html_urls``.
 
 Ported from abx-plugins v1.13.578, the version ArchiveBox v0.9.77 uses.
 Copyright (c) Nick Sweeting, MIT License. See ``THIRD_PARTY_LICENSES``.
@@ -12,7 +12,7 @@ Attributes:
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -25,7 +25,7 @@ from archivebox_regexverify.url_cleaning import (
 from archivebox_regexverify.urls import iri_to_uri, validate_url
 
 _HTTP_PREFIXES = ("http://", "https://")
-_DEFAULT_PORTS = {"http": ":80", "https": ":443"}
+_HTTP_SCHEMES = ("http", "https")
 _EDGE_STRIP_CHARS = " \t\r\n\"''<>[]()"
 _TRAILING_ARTIFACTS = ".,;:!?)\\'\""
 _QUOTE_CHARS = frozenset("\"'`&“”‘’")
@@ -50,7 +50,7 @@ _STATIC_EXTENSIONS = (
 )
 
 
-def extract_links(html: str, page_url: str) -> list[str]:
+def extract_links(html: str, page_url: str, outlinks: Iterable[str]) -> list[str]:
     """List the links ArchiveBox would discover on an HTML page.
 
     The result includes absolute URLs found anywhere in the HTML, such as script
@@ -61,19 +61,15 @@ def extract_links(html: str, page_url: str) -> list[str]:
     Like ArchiveBox, this ignores ``<base href>``.
 
     Args:
-        html: The page source.
+        html: The rendered HTML of the page.
         page_url: The URL of the page after any redirects.
+        outlinks: The ``href`` of every ``<a>`` tag, as resolved by a browser.
 
     Returns:
-        Unique, valid links: first those from ``<a>`` tags in document order,
-        then those found only in the raw HTML.
+        Unique, valid links: first the outlinks, then those found only in the HTML.
     """
-    parser = _AnchorParser()
-    parser.feed(html)
-    parser.close()
-
     links: dict[str, str] = {}
-    for candidate in _candidates(html, parser.hrefs, page_url):
+    for candidate in _candidates(html, page_url, outlinks):
         try:
             # ArchiveBox cleans every discovered URL once more when collecting it.
             url = sanitize_extracted_url(fix_url_from_markdown(candidate.strip()))
@@ -96,46 +92,27 @@ class _AnchorParser(HTMLParser):
             self.hrefs += [value for name, value in attrs if name == "href" and value]
 
 
-def _candidates(html: str, hrefs: list[str], page_url: str) -> Iterator[str]:
+def _candidates(html: str, page_url: str, outlinks: Iterable[str]) -> Iterator[str]:
     """Yield the links each plugin would emit, before the final cleanup."""
-    for href in hrefs:
-        yield from _dom_outlink(href, page_url)
+    for url in outlinks:
+        path = re.split(r"[?#]", url, maxsplit=1)[0].lower()
+        if url.startswith(_HTTP_PREFIXES) and not path.endswith(_STATIC_EXTENSIONS):
+            yield url
+    yield from _html_urls(html, page_url)
+
+
+def _html_urls(html: str, page_url: str) -> Iterator[str]:
+    """Yield the links ``parse_html_urls`` would emit."""
+    parser = _AnchorParser()
+    parser.feed(html)
+    parser.close()
+    for href in parser.hrefs:
         yield from _html_url(href, page_url)
     for match in URL_REGEX.finditer(html):
         start = match.start(1)
         preceding_text = html[max(0, start - 6) : start]
         url = fix_url_from_markdown(match.group(1), preceding_text=preceding_text)
         yield from _html_url(url, page_url)
-
-
-def _dom_outlink(href: str, page_url: str) -> Iterator[str]:
-    """Yield the link ``parse_dom_outlinks`` would emit for an ``href``, if any."""
-    try:
-        url = _resolve_like_browser(href, page_url)
-    except ValueError:
-        return
-    path = re.split(r"[?#]", url, maxsplit=1)[0].lower()
-    if url.startswith(_HTTP_PREFIXES) and not path.endswith(_STATIC_EXTENSIONS):
-        yield url
-
-
-def _resolve_like_browser(href: str, page_url: str) -> str:
-    """Approximate ``new URL(href, page_url).href`` in a browser."""
-    href = re.sub(r"[\t\r\n]", "", href.strip())
-    joined = urljoin(page_url, href)
-    scheme, netloc, path, query, fragment = urlsplit(joined)
-    if scheme not in _DEFAULT_PORTS:
-        return joined
-    userinfo, at, host = netloc.rpartition("@")
-    host = host.lower().removesuffix(_DEFAULT_PORTS[scheme])
-    origin = f"{scheme}://{userinfo}{at}{host}"
-    # Joining the path to its own origin resolves any "." and ".." segments.
-    path = urlsplit(urljoin(f"{origin}/", path or "/")).path if "/." in path else path
-    url = urlunsplit((scheme, f"{userinfo}{at}{host}", path or "/", query, fragment))
-    # A browser keeps the "#" of an empty fragment, which urllib may drop.
-    if href.endswith("#") and not url.endswith("#"):
-        url += "#"
-    return iri_to_uri(url)
 
 
 def _html_url(href: str, page_url: str) -> Iterator[str]:
@@ -184,8 +161,8 @@ def _normalize_base_fragment(url: str, page_url: str) -> str:
     link = urlsplit(url)
     page = urlsplit(page_url)
     if (
-        link.scheme in _DEFAULT_PORTS
-        and page.scheme in _DEFAULT_PORTS
+        link.scheme in _HTTP_SCHEMES
+        and page.scheme in _HTTP_SCHEMES
         and link.netloc != page.netloc
         and (link.fragment or url.endswith("#"))
         and link.path in ("", "/")

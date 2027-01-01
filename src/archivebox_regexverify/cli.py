@@ -4,26 +4,32 @@ Attributes:
     main: Run the command-line interface.
 """
 
+import json
+from contextlib import ExitStack
+
 import click
 
-from archivebox_regexverify.fetch import (
-    DEFAULT_USER_AGENT,
-    FetchError,
-    create_client,
-    fetch_page,
-)
+from archivebox_regexverify.browser import Browser, BrowserError, Page, open_browser
+from archivebox_regexverify.crawler import Crawler, LoadFailure, Result
 from archivebox_regexverify.filters import (
     DEFAULT_DENYLIST,
     InvalidPatternError,
     UrlFilters,
     pattern_warnings,
 )
-from archivebox_regexverify.links import extract_links
 from archivebox_regexverify.urls import iri_to_uri, validate_url
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("url")
+@click.option(
+    "-d",
+    "--depth",
+    type=click.IntRange(0, 4),
+    default=0,
+    show_default=True,
+    help="Follow links up to this many hops away.",
+)
 @click.option(
     "--allow",
     metavar="PATTERN",
@@ -43,71 +49,184 @@ from archivebox_regexverify.urls import iri_to_uri, validate_url
     help="Do not apply ArchiveBox's default denylist.",
 )
 @click.option(
+    "--max-urls",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Stop after this many pages, like CRAWL_MAX_URLS. 0 means no limit.",
+)
+@click.option(
+    "--max-fetches",
+    type=click.IntRange(min=0),
+    default=100,
+    show_default=True,
+    help="Load at most this many pages to look for links. 0 means no limit.",
+)
+@click.option(
+    "--delay",
+    type=click.FloatRange(min=0),
+    default=0.5,
+    show_default=True,
+    help="Seconds to wait between loading pages.",
+)
+@click.option(
     "--timeout",
     type=click.FloatRange(min=0, min_open=True),
     default=30.0,
     show_default=True,
-    help="Seconds to wait for the server.",
+    help="Seconds to wait for each page to load.",
 )
 @click.option(
-    "--user-agent",
-    default=DEFAULT_USER_AGENT,
-    show_default=True,
-    help="User agent to send when fetching pages.",
+    "--scroll",
+    is_flag=True,
+    help="Scroll down each page to load more links, like ArchiveBox. Adds up to "
+    "20 seconds per page.",
+)
+@click.option("--user-agent", help="User agent to send. [default: the browser's own]")
+@click.option(
+    "--browser-path",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Chromium or Chrome to use. [default: found on the PATH]",
+)
+@click.option(
+    "--show-excluded", is_flag=True, help="Also list excluded URLs, with the reason."
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Print one JSON document with every URL, including excluded ones.",
 )
 def main(
     url: str,
+    depth: int,
     allow: tuple[str, ...],
     deny: tuple[str, ...],
     no_default_deny: bool,
+    max_urls: int,
+    max_fetches: int,
+    delay: float,
     timeout: float,
-    user_agent: str,
+    scroll: bool,
+    user_agent: str | None,
+    browser_path: str | None,
+    show_excluded: bool,
+    as_json: bool,
 ) -> None:
     """Preview which pages ArchiveBox would archive, starting from URL.
 
-    Fetches the starting page and checks the links on it, like a crawl with
-    depth 1. Deeper links are not followed yet.
+    Pages are loaded in headless Chromium to find their links. Nothing is
+    archived. Quote URLs and patterns to protect them from the shell.
     """
     try:
         url = validate_url(url)
+        iri_to_uri(url)
     except ValueError as err:
         raise click.BadParameter(str(err), param_hint="URL") from err
     filters = _build_filters(allow, deny, use_default_deny=not no_default_deny)
 
-    if not _report(url, filters):
+    results: list[Result] = []
+    errors: dict[str, str] = {}
+    with ExitStack() as stack:
+        browser: Browser | None = None
+
+        def fetch(page_url: str) -> Page:
+            # Start the browser only once a page has to be loaded.
+            nonlocal browser
+            if browser is None:
+                browser = stack.enter_context(
+                    open_browser(
+                        timeout=timeout,
+                        path=browser_path,
+                        user_agent=user_agent,
+                        scroll=scroll,
+                    )
+                )
+            return browser.fetch(page_url)
+
+        crawler = Crawler(
+            fetch,
+            filters,
+            max_depth=depth,
+            max_urls=max_urls,
+            max_fetches=max_fetches,
+            delay=delay,
+        )
+        try:
+            for event in crawler.run(url):
+                if isinstance(event, LoadFailure):
+                    errors[event.url] = event.error
+                    click.echo(f"Could not load {event.url}: {event.error}", err=True)
+                    continue
+                results.append(event)
+                if not as_json:
+                    _print_result(event, show_excluded=show_excluded)
+        except BrowserError as err:
+            raise click.ClickException(str(err)) from err
+
+    if as_json:
+        _print_json(results, errors, complete=crawler.complete)
+    _print_summary(crawler, max_urls=max_urls, max_fetches=max_fetches)
+    if url in errors:
+        raise click.exceptions.Exit(1)
+
+
+def _print_result(result: Result, *, show_excluded: bool) -> None:
+    """Print an allowed URL to stdout, or an excluded one to stderr."""
+    if result.allowed:
+        click.echo(result.url)
+    elif show_excluded or result.parent is None:
+        click.echo(f"Excluded: {result.url} ({result.reason})", err=True)
+
+
+def _print_json(
+    results: list[Result], errors: dict[str, str], *, complete: bool
+) -> None:
+    """Print every result as one JSON document."""
+    urls = [
+        {
+            "url": result.url,
+            "depth": result.depth,
+            "parent": result.parent,
+            "status": "allowed" if result.allowed else "excluded",
+            "reason": result.reason or None,
+            "error": errors.get(result.url),
+        }
+        for result in results
+    ]
+    document = {"complete": complete, "urls": urls}
+    click.echo(json.dumps(document, indent=2, ensure_ascii=False))
+
+
+def _print_summary(crawler: Crawler, *, max_urls: int, max_fetches: int) -> None:
+    """Print the totals, and anything that makes the result incomplete."""
+    if not crawler.allowed:
         click.echo(
             "The starting URL is excluded, so ArchiveBox would archive nothing.",
             err=True,
         )
         return
-
-    try:
-        with create_client(timeout=timeout, user_agent=user_agent) as client:
-            page = fetch_page(client, url)
-    except FetchError as err:
-        raise click.ClickException(f"Could not fetch {url}: {err}") from err
-    if page.html is None:
-        kind = page.content_type or "unknown type"
-        click.echo(f"The page is not HTML ({kind}), so it has no links.", err=True)
-        return
-
-    start = iri_to_uri(url)
-    links = [x for x in extract_links(page.html, page.url) if iri_to_uri(x) != start]
-    allowed = sum([_report(link, filters) for link in links])
     click.echo(
-        f"Found {len(links)} links: {allowed} allowed, {len(links) - allowed} excluded.",
+        f"ArchiveBox would archive {crawler.allowed} page(s). "
+        f"{crawler.excluded} excluded.",
         err=True,
     )
-
-
-def _report(url: str, filters: UrlFilters) -> bool:
-    """Print whether a URL passes the filters, and return the outcome."""
-    decision = filters.check(url)
-    if decision.allowed:
-        click.echo(url)
-    else:
-        click.echo(f"Excluded: {url} ({decision.reason})", err=True)
-    return decision.allowed
+    if crawler.reached_max_urls:
+        click.echo(
+            f"Stopped at --max-urls {max_urls}. ArchiveBox may pick different pages "
+            "once it reaches the limit.",
+            err=True,
+        )
+    if crawler.failed:
+        click.echo(
+            f"Incomplete: {crawler.failed} page(s) could not be loaded.", err=True
+        )
+    if crawler.unchecked:
+        click.echo(
+            f"Incomplete: {crawler.unchecked} page(s) were not searched for links "
+            f"because of --max-fetches {max_fetches}.",
+            err=True,
+        )
 
 
 def _build_filters(

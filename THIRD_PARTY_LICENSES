@@ -29,7 +29,8 @@ SOFTWARE.
 
 ================================================================================
 abx-plugins v1.13.578 - https://github.com/ArchiveBox/abx-plugins
-Used in: src/archivebox_regexverify/links.py, src/archivebox_regexverify/url_cleaning.py
+Used in: src/archivebox_regexverify/browser.py, src/archivebox_regexverify/links.py,
+         src/archivebox_regexverify/url_cleaning.py
 ================================================================================
 
 MIT License

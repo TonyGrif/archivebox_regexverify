@@ -42,6 +42,7 @@ def test_validate_url_rejects(url: str) -> None:
         ("https://münchen.de:8443/", "https://xn--mnchen-3ya.de:8443/"),
         ("https://usér:p@ss@example.com/", "https://us%C3%A9r:p%40ss@example.com/"),
         ("http://[::1]:8000/a", "http://[::1]:8000/a"),
+        ("https://ｅxample.com/", "https://example.com/"),
         ("https://example.com/a/?q=1#frag", "https://example.com/a/?q=1#frag"),
     ],
 )
