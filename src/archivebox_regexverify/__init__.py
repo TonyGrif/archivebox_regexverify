@@ -1,6 +1,9 @@
-"""Preview which pages ArchiveBox would archive from a starting URL."""
+"""Preview which pages ArchiveBox would archive from a starting URL.
 
+Attributes:
+    main: Run the command-line interface.
+"""
 
-def main() -> None:
-    """Run the command-line interface."""
-    print("Hello from archivebox-regexverify!")
+from archivebox_regexverify.cli import main
+
+__all__ = ["main"]
