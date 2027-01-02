@@ -1,6 +1,6 @@
 [project]
 name = "archivebox-regexverify"
-version = "0.1.0"
+version = "1.0.0"
 description = "Python CLI application for determining which pages will be archived by ArchiveBox based on a starting URL, depth limit, and regex string"
 readme = "README.md"
 license = "MIT"
